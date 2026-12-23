@@ -50,8 +50,11 @@ html,body{margin:0;height:100%;overflow:hidden;background:#7fd8ef;font-family:Ar
 <div id="err"></div>
 
 <script>
-window.onerror=function(m){const e=document.getElementById('err');e.textContent='ERROR: '+m;e.style.display='block';};
+window.onerror=function(m,s,l){const e=document.getElementById('err');e.textContent='ERROR: '+m+' (baris '+l+')';e.style.display='block';};
 const $=id=>document.getElementById(id);
+const _tc={};
+function setT(id,v){ if(_tc[id]!==v){ _tc[id]=v; $(id).textContent=v; } }
+document.addEventListener('contextmenu',e=>e.preventDefault());
 const cv=$('cv');
 const gl=cv.getContext('webgl2',{antialias:true});
 if(!gl) throw new Error('WebGL2 tidak didukung di HP ini');
@@ -107,11 +110,11 @@ function mul(a,b){const o=new Array(16).fill(0);for(let c=0;c<4;c++)for(let r=0;
 function persp(fy,asp,n,f){const t=1/Math.tan(fy/2);return [t/asp,0,0,0, 0,t,0,0, 0,0,(f+n)/(n-f),-1, 0,0,2*f*n/(n-f),0];}
 const sub=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]];
 const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
-const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+const cr3=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
 const nrm=a=>{const l=Math.hypot(a[0],a[1],a[2])||1;return [a[0]/l,a[1]/l,a[2]/l];};
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 function look(e,c,u){
-  const f=nrm(sub(c,e)), s=nrm(cross(f,u)), up=cross(s,f);
+  const f=nrm(sub(c,e)), s=nrm(cr3(f,u)), up=cr3(s,f);
   return [s[0],up[0],-f[0],0, s[1],up[1],-f[1],0, s[2],up[2],-f[2],0, -dot(s,e),-dot(up,e),dot(f,e),1];
 }
 function tr(x,y,z){return [1,0,0,0, 0,1,0,0, 0,0,1,0, x,y,z,1];}
@@ -203,7 +206,7 @@ function addCrate(I,lx,lz,n){
   }
 }
 for(const I of ISL){
-  mbS.cyl(0,0,I.cz,14,14,TOP,40,SAND);
+  mbS.cyl(0,-1,I.cz,14,14,TOP+1,40,SAND);
   mbS.cyl(0,TOP,I.cz,9.5,9.5,.03,36,GRASS);
   for(const [lx,lz] of PALMS){
     const z=I.cz+I.s*lz;
@@ -261,12 +264,12 @@ const lbl=(who,n,d)=>(who==='player'?'BOT':'KAMU')+' KENA '+n+' -'+d;
 
 function camFor(){
   return playerShoots
-    ? {eye:[P.x,4,P.z+3.4], at:[0,.8,B.z]}
+    ? {eye:[P.x,5.5,P.z+4], at:[0,.8,B.z]}
     : {eye:[P.x*.5,6.5,9], at:[P.x*.3,.8,-14]};
 }
 function rayFromPixel(px,py){
   const c=camFor();
-  const f=nrm(sub(c.at,c.eye)), r=nrm(cross(f,[0,1,0])), u=cross(r,f);
+  const f=nrm(sub(c.at,c.eye)), r=nrm(cr3(f,[0,1,0])), u=cr3(r,f);
   const nx=px/W*2-1, ny=1-py/H*2, th=Math.tan(FOVY/2), tx=th*W/H;
   const d=[0,1,2].map(i=>f[i]+r[i]*nx*tx+u[i]*ny*th);
   return {o:c.eye, d:nrm(d)};
@@ -422,29 +425,29 @@ function draw(){
 function ui(){
   $('bP').style.width=clamp(P.hp/HP0*100,0,100)+'%';
   $('bB').style.width=clamp(B.hp/HP0*100,0,100)+'%';
-  $('nP').textContent='KAMU '+Math.max(0,P.hp);
-  $('nB').textContent='BOT '+Math.max(0,B.hp);
-  $('role').textContent = phase==='over' ? '' : (playerShoots ? 'GILIRAN KAMU: TEMBAK' : 'GILIRAN KAMU: SEMBUNYI');
-  $('tm').textContent = phase==='play' ? Math.ceil(TURN-turnT) : '';
-  $('cd').textContent = phase==='cd' ? Math.ceil(cdT) : '';
-  $('bul').textContent = (playerShoots?'PELURU KAMU: ':'PELURU BOT: ') + '● '.repeat(bullets) + '○ '.repeat(BULLETS-bullets);
+  setT('nP','KAMU '+Math.max(0,P.hp));
+  setT('nB','BOT '+Math.max(0,B.hp));
+  setT('role', phase==='over' ? '' : (playerShoots ? 'GILIRAN KAMU: TEMBAK' : 'GILIRAN KAMU: SEMBUNYI'));
+  setT('tm', phase==='play' ? String(Math.ceil(TURN-turnT)) : '');
+  setT('cd', phase==='cd' ? String(Math.ceil(cdT)) : '');
+  setT('bul', (playerShoots?'PELURU KAMU: ':'PELURU BOT: ') + '● '.repeat(Math.max(0,bullets)) + '○ '.repeat(Math.max(0,BULLETS-bullets)));
   let m='';
   if(flashT>0) m=flashMsg;
   else if(phase==='play'&&!playerShoots){ if(turnT<2) m='SEMBUNYI!'; else if(botAim) m='MUSUH MENEMBAK'; }
   else if(phase==='play'&&playerShoots&&turnT<2) m='BIDIK, LEPAS = TEMBAK';
-  $('msg').textContent=m;
-  if(playerShoots) $('sub').textContent = phase==='play' ? 'Geser: bidik · tahan di tepi layar: bidik terus · LEPAS JARI: tembak' : '';
-  else $('sub').textContent = 'Sikap sekarang: '+STN[P.stance]+' · geser kiri-kanan: pindah · atas/tengah/bawah: berdiri/jongkok/tiarap';
+  setT('msg',m);
+  if(playerShoots) setT('sub', phase==='play' ? 'Geser: bidik · tahan di tepi layar: bidik terus · LEPAS JARI: tembak' : '');
+  else setT('sub','Sikap sekarang: '+STN[P.stance]+' · geser kiri-kanan: pindah · atas/tengah/bawah: berdiri/jongkok/tiarap');
   const sc = playerShoots && (phase==='cd'||phase==='play');
   $('scope').style.display = sc?'block':'none';
   $('cross').style.display = sc?'block':'none';
-  $('cross').style.transform = `translate(${cross.x}px,${cross.y}px)`;
+  $('cross').style.transform = 'translate('+cross.x+'px,'+cross.y+'px)';
 }
 
 // ===== INPUT =====
 cv.addEventListener('pointerdown',e=>{
   if(act||phase==='over') return;
-  act={id:e.pointerId,lx:e.clientX,ly:e.clientY,x:e.clientX,y:e.clientY};
+  act={id:e.pointerId,lx:e.clientX,ly:e.clientY,x:e.clientX,y:e.clientY,armed:phase==='play'};
   cv.setPointerCapture(e.pointerId);
 });
 cv.addEventListener('pointermove',e=>{
@@ -452,6 +455,7 @@ cv.addEventListener('pointermove',e=>{
   const dx=e.clientX-act.lx, dy=e.clientY-act.ly;
   act.lx=act.x=e.clientX; act.ly=act.y=e.clientY;
   if(phase!=='play') return;
+  act.armed=true;
   if(playerShoots){
     cross.x=clamp(cross.x+dx*AIM_SENS,0,W);
     cross.y=clamp(cross.y+dy*AIM_SENS,0,H);
@@ -462,8 +466,8 @@ cv.addEventListener('pointermove',e=>{
 });
 cv.addEventListener('pointerup',e=>{
   if(!act||e.pointerId!==act.id) return;
-  act=null;
-  playerFire();
+  const a=act; act=null;
+  if(a.armed) playerFire();
 });
 cv.addEventListener('pointercancel',e=>{
   if(act&&e.pointerId===act.id) act=null;
@@ -482,7 +486,7 @@ let last=performance.now();
 function frame(t){
   const dt=Math.min(.05,(t-last)/1000); last=t;
   fpsC++; fpsT+=dt;
-  if(fpsT>=1){ $('fps').textContent='FPS '+fpsC; fpsC=0; fpsT=0; }
+  if(fpsT>=1){ setT('fps','FPS '+fpsC); fpsC=0; fpsT=0; }
   update(dt);
   ui();
   draw();

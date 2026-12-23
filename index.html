@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Intip Duel - Hide & Shot (Tahap 1)</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#7fd8ef;font-family:Arial,Helvetica,sans-serif;touch-action:none;-webkit-user-select:none;user-select:none}
+#cv{position:fixed;left:0;top:0;width:100%;height:100%;display:block;touch-action:none}
+#scope{position:fixed;left:0;top:0;width:100%;height:100%;pointer-events:none;display:none;z-index:1;background:radial-gradient(circle 200px at 50% 50%,rgba(0,0,0,0) 196px,rgba(0,0,0,.92) 206px)}
+#cross{position:fixed;left:0;top:0;width:0;height:0;pointer-events:none;display:none;z-index:2}
+#cross i{position:absolute;background:#111}
+#cross .h{left:-18px;top:-1px;width:36px;height:2px}
+#cross .v{left:-1px;top:-18px;width:2px;height:36px}
+.hud{position:fixed;left:0;top:0;right:0;bottom:0;pointer-events:none;color:#fff;text-shadow:0 1px 3px #000;font-weight:bold;z-index:3}
+#top{position:absolute;left:0;right:0;top:0;display:flex;justify-content:space-between;padding:8px 10px;font-size:14px}
+.bar{width:105px;height:10px;background:rgba(0,0,0,.45);border-radius:5px;margin-top:4px;overflow:hidden}
+.bar i{display:block;height:100%;width:100%;background:#4cd964}
+#role{position:absolute;left:0;right:0;top:52px;text-align:center;font-size:13px}
+#tm{position:absolute;left:0;right:0;top:70px;text-align:center;font-size:26px}
+#msg{position:absolute;left:0;right:0;top:36%;text-align:center;font-size:22px;min-height:28px}
+#cd{position:absolute;left:0;right:0;top:42%;text-align:center;font-size:76px}
+#bul{position:absolute;left:0;right:0;bottom:50px;text-align:center;font-size:18px}
+#sub{position:absolute;left:0;right:0;bottom:18px;text-align:center;font-size:13px;padding:0 12px}
+#fps{position:absolute;left:6px;bottom:4px;font-size:11px;opacity:.7}
+#res{position:fixed;left:0;top:0;right:0;bottom:0;display:none;flex-direction:column;align-items:center;justify-content:center;background:rgba(0,0,0,.7);color:#fff;z-index:9}
+#res h1{font-size:54px;margin:0 0 24px}
+#again{padding:14px 28px;font-size:18px;font-weight:bold;border:0;border-radius:10px;background:#ffcc00;color:#222}
+#err{position:fixed;left:0;right:0;top:0;display:none;background:#b00020;color:#fff;font-size:13px;padding:6px;z-index:10;word-break:break-word}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="scope"></div>
+<div id="cross"><i class="h"></i><i class="v"></i></div>
+<div class="hud">
+  <div id="top">
+    <div><div id="nP">KAMU 200</div><div class="bar"><i id="bP"></i></div></div>
+    <div style="text-align:right"><div id="nB">BOT 200</div><div class="bar"><i id="bB"></i></div></div>
+  </div>
+  <div id="role"></div>
+  <div id="tm"></div>
+  <div id="msg"></div>
+  <div id="cd"></div>
+  <div id="bul"></div>
+  <div id="sub"></div>
+  <div id="fps"></div>
+</div>
+<div id="res"><h1 id="resT"></h1><button id="again">MAIN LAGI</button></div>
+<div id="err"></div>
+
+<script>
+window.onerror=function(m){const e=document.getElementById('err');e.textContent='ERROR: '+m;e.style.display='block';};
+const $=id=>document.getElementById(id);
+const cv=$('cv');
+const gl=cv.getContext('webgl2',{antialias:true});
+if(!gl) throw new Error('WebGL2 tidak didukung di HP ini');
+
+// ===== PENGATURAN (boleh diubah) =====
+const TOP=0.6, SEP=34, TURN=30, PREP=3, BULLETS=3, HP0=200;
+const DMG={head:65,body:40,arm:22,leg:28}, LBL={head:'KEPALA',body:'BADAN',arm:'TANGAN',leg:'KAKI'};
+const BARREL_DMG=60, BARREL_R=3.5;
+const FOVY=60*Math.PI/180;
+const AIM_SENS=1.8, MOVE_SENS=0.07, EDGE=60, EDGE_SPEED=420;
+const RES=1;
+const STN=['BERDIRI','JONGKOK','TIARAP'];
+const GUN_Y=[1.12,0.77,0.34], CEN_Y=[1.0,0.75,0.2];
+const PALMS=[[-11,3],[11,2],[-9,9],[7,10],[-12,-6],[12,-6]];
+const BARRELS=[[-5,-6.8,'green'],[3.8,-7.3,'red'],[-9.5,-2.2,'red']];
+const WHO_COL={
+  player:{skin:[.9,.72,.6,1],hair:[.1,.08,.07,1],shirt:[.55,.12,.18,1],pants:[.36,.42,.25,1],gun:[.15,.15,.15,1]},
+  bot:{skin:[.9,.72,.6,1],hair:[.12,.1,.09,1],shirt:[.93,.87,.7,1],pants:[.12,.12,.14,1],gun:[.15,.15,.15,1]}
+};
+// Pose per sikap: [nama untuk hit, warna, [x0,x1,y0,y1,z0,z1]] (koordinat lokal, kaki di y=0, menghadap -z)
+const POSE=[
+ [
+  ['head','skin',[-.17,.17,1.5,1.72,-.17,.17]],
+  ['head','hair',[-.18,.18,1.7,1.8,-.18,.18]],
+  ['body','shirt',[-.3,.3,.9,1.5,-.18,.18]],
+  ['arm','shirt',[-.46,-.32,.92,1.42,-.16,.16]],
+  ['arm','shirt',[.32,.46,.92,1.42,-.16,.16]],
+  ['leg','pants',[-.28,-.04,0,.9,-.16,.16]],
+  ['leg','pants',[.04,.28,0,.9,-.16,.16]],
+  ['gun','gun',[-.05,.05,1.05,1.2,-.9,.25]]
+ ],
+ [
+  ['head','skin',[-.17,.17,.95,1.14,-.17,.17]],
+  ['head','hair',[-.18,.18,1.12,1.22,-.18,.18]],
+  ['body','shirt',[-.3,.3,.5,.95,-.18,.18]],
+  ['arm','shirt',[-.46,-.32,.55,.9,-.16,.16]],
+  ['arm','shirt',[.32,.46,.55,.9,-.16,.16]],
+  ['leg','pants',[-.28,-.04,0,.5,-.2,.2]],
+  ['leg','pants',[.04,.28,0,.5,-.2,.2]],
+  ['gun','gun',[-.05,.05,.72,.82,-.9,.3]]
+ ],
+ [
+  ['head','skin',[-.17,.17,.08,.32,-1.05,-.8]],
+  ['head','hair',[-.18,.18,.3,.36,-1.07,-.78]],
+  ['body','shirt',[-.3,.3,.05,.32,-.8,.9]],
+  ['gun','gun',[-.05,.05,.3,.38,-1.75,-.9]]
+ ]
+];
+
+// ===== MATRIKS & VEKTOR =====
+const I16=[1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1];
+function mul(a,b){const o=new Array(16).fill(0);for(let c=0;c<4;c++)for(let r=0;r<4;r++){let s=0;for(let k=0;k<4;k++)s+=a[k*4+r]*b[c*4+k];o[c*4+r]=s;}return o;}
+function persp(fy,asp,n,f){const t=1/Math.tan(fy/2);return [t/asp,0,0,0, 0,t,0,0, 0,0,(f+n)/(n-f),-1, 0,0,2*f*n/(n-f),0];}
+const sub=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]];
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+const nrm=a=>{const l=Math.hypot(a[0],a[1],a[2])||1;return [a[0]/l,a[1]/l,a[2]/l];};
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+function look(e,c,u){
+  const f=nrm(sub(c,e)), s=nrm(cross(f,u)), up=cross(s,f);
+  return [s[0],up[0],-f[0],0, s[1],up[1],-f[1],0, s[2],up[2],-f[2],0, -dot(s,e),-dot(up,e),dot(f,e),1];
+}
+function tr(x,y,z){return [1,0,0,0, 0,1,0,0, 0,0,1,0, x,y,z,1];}
+function ry(a){const c=Math.cos(a),s=Math.sin(a);return [c,0,-s,0, 0,1,0,0, s,0,c,0, 0,0,0,1];}
+function rx(a){const c=Math.cos(a),s=Math.sin(a);return [1,0,0,0, 0,c,s,0, 0,-s,c,0, 0,0,0,1];}
+
+// ===== SHADER & SETUP WEBGL =====
+const VS=`#version 300 es
+in vec3 aPos; in vec3 aNor; in vec4 aCol;
+uniform mat4 uVP; uniform mat4 uM;
+out vec3 vN; out vec4 vC;
+void main(){ gl_Position=uVP*(uM*vec4(aPos,1.0)); vN=mat3(uM)*aNor; vC=aCol; }`;
+const FS=`#version 300 es
+precision mediump float;
+in vec3 vN; in vec4 vC; out vec4 o;
+void main(){ float d=max(dot(normalize(vN),normalize(vec3(.5,1.,.35))),0.); o=vec4(vC.rgb*(.55+.5*d),vC.a); }`;
+function mkSh(t,s){const x=gl.createShader(t);gl.shaderSource(x,s);gl.compileShader(x);if(!gl.getShaderParameter(x,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(x));return x;}
+const prog=gl.createProgram();
+gl.attachShader(prog,mkSh(gl.VERTEX_SHADER,VS));
+gl.attachShader(prog,mkSh(gl.FRAGMENT_SHADER,FS));
+gl.linkProgram(prog);
+if(!gl.getProgramParameter(prog,gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+gl.useProgram(prog);
+const A_P=gl.getAttribLocation(prog,'aPos'), A_N=gl.getAttribLocation(prog,'aNor'), A_C=gl.getAttribLocation(prog,'aCol');
+const U_VP=gl.getUniformLocation(prog,'uVP'), U_M=gl.getUniformLocation(prog,'uM');
+[A_P,A_N,A_C].forEach(a=>gl.enableVertexAttribArray(a));
+gl.enable(gl.DEPTH_TEST);
+gl.enable(gl.BLEND);
+gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+function ptr(){
+  gl.vertexAttribPointer(A_P,3,gl.FLOAT,false,40,0);
+  gl.vertexAttribPointer(A_N,3,gl.FLOAT,false,40,12);
+  gl.vertexAttribPointer(A_C,4,gl.FLOAT,false,40,24);
+}
+function drawM(m,model){
+  gl.uniformMatrix4fv(U_M,false,model);
+  gl.bindBuffer(gl.ARRAY_BUFFER,m.buf);
+  ptr();
+  gl.drawArrays(gl.TRIANGLES,0,m.n);
+}
+
+// ===== PEMBUAT MESH =====
+class MB{
+  constructor(){this.a=[];}
+  v(p,n,c){this.a.push(p[0],p[1],p[2],n[0],n[1],n[2],c[0],c[1],c[2],c[3]);}
+  q(p0,p1,p2,p3,n,c){this.v(p0,n,c);this.v(p1,n,c);this.v(p2,n,c);this.v(p0,n,c);this.v(p2,n,c);this.v(p3,n,c);}
+  box(x0,x1,y0,y1,z0,z1,c){
+    this.q([x1,y0,z0],[x1,y1,z0],[x1,y1,z1],[x1,y0,z1],[1,0,0],c);
+    this.q([x0,y0,z1],[x0,y1,z1],[x0,y1,z0],[x0,y0,z0],[-1,0,0],c);
+    this.q([x0,y1,z0],[x0,y1,z1],[x1,y1,z1],[x1,y1,z0],[0,1,0],c);
+    this.q([x0,y0,z1],[x0,y0,z0],[x1,y0,z0],[x1,y0,z1],[0,-1,0],c);
+    this.q([x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1],[0,0,1],c);
+    this.q([x1,y0,z0],[x0,y0,z0],[x0,y1,z0],[x1,y1,z0],[0,0,-1],c);
+  }
+  cyl(cx,y0,cz,rb,rt,h,seg,c){
+    const y1=y0+h;
+    for(let i=0;i<seg;i++){
+      const a0=i/seg*Math.PI*2, a1=(i+1)/seg*Math.PI*2, am=(a0+a1)/2;
+      const b0=[cx+rb*Math.cos(a0),y0,cz+rb*Math.sin(a0)], b1=[cx+rb*Math.cos(a1),y0,cz+rb*Math.sin(a1)];
+      const t0=[cx+rt*Math.cos(a0),y1,cz+rt*Math.sin(a0)], t1=[cx+rt*Math.cos(a1),y1,cz+rt*Math.sin(a1)];
+      this.q(b0,b1,t1,t0,[Math.cos(am),0,Math.sin(am)],c);
+      this.v(t0,[0,1,0],c); this.v(t1,[0,1,0],c); this.v([cx,y1,cz],[0,1,0],c);
+      this.v(b1,[0,-1,0],c); this.v(b0,[0,-1,0],c); this.v([cx,y0,cz],[0,-1,0],c);
+    }
+  }
+}
+function up(mb,old){
+  if(old&&old.buf) gl.deleteBuffer(old.buf);
+  const buf=gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER,buf);
+  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(mb.a),gl.STATIC_DRAW);
+  return {buf,n:mb.a.length/10};
+}
+
+// ===== DUNIA =====
+const SAND=[.99,.94,.75,1], GRASS=[.71,.8,.42,1], TRUNK=[.5,.33,.2,1], LEAF=[.2,.6,.25,1];
+const WATER=[.29,.56,.82,1], CRATE=[.66,.31,.19,1], BRICK=[.43,.51,.6,1];
+const BARREL_C={red:[.55,.17,.21,1], green:[.5,.69,.29,1]};
+const bricks=[], crates=[], barrels=[];
+const ISL=[{cz:0,s:1,o:'p'},{cz:-SEP,s:-1,o:'b'}];
+const mbS=new MB();
+mbS.box(-300,300,-3,-.01,-300,120,WATER);
+function addCrate(I,lx,lz,n){
+  const x=lx, z=I.cz+I.s*lz;
+  for(let i=0;i<n;i++){
+    const y0=TOP+i*1.4, y1=y0+1.4;
+    mbS.box(x-.7,x+.7,y0,y1,z-.7,z+.7,CRATE);
+    crates.push({x0:x-.7,x1:x+.7,y0,y1,z0:z-.7,z1:z+.7,o:I.o});
+  }
+}
+for(const I of ISL){
+  mbS.cyl(0,0,I.cz,14,14,TOP,40,SAND);
+  mbS.cyl(0,TOP,I.cz,9.5,9.5,.03,36,GRASS);
+  for(const [lx,lz] of PALMS){
+    const z=I.cz+I.s*lz;
+    mbS.cyl(lx,TOP,z,.22,.16,4,8,TRUNK);
+    mbS.cyl(lx,TOP+3.6,z,1.9,.15,1.6,8,LEAF);
+  }
+  addCrate(I,-7.5,-3.2,2);
+  addCrate(I,6.5,-2.8,1);
+  for(const [lx,lz,k] of BARRELS) barrels.push({x:lx,z:I.cz+I.s*lz,kind:k,o:I.o,alive:true,fallen:false});
+  for(let r=0;r<6;r++)for(let k=0;k<7;k++){
+    const x0=-3.5+k, y0=TOP+r*.5;
+    const za=I.cz+I.s*-4.55, zb=I.cz+I.s*-3.85;
+    const sh=.9+Math.random()*.2;
+    bricks.push({x0,x1:x0+.96,y0,y1:y0+.46,z0:Math.min(za,zb),z1:Math.max(za,zb),o:I.o,alive:true,
+      c:[BRICK[0]*sh,BRICK[1]*sh,BRICK[2]*sh,1]});
+  }
+}
+const staticM=up(mbS);
+function bm(k){const m=new MB();m.cyl(0,-.55,0,.5,.5,1.1,14,BARREL_C[k]);return m;}
+const barrelM={red:up(bm('red')), green:up(bm('green'))};
+let wallM={buf:null,n:0};
+function rebuildWalls(){
+  const m=new MB();
+  for(const b of bricks) if(b.alive) m.box(b.x0,b.x1,b.y0,b.y1,b.z0,b.z1,b.c);
+  wallM=up(m,wallM);
+}
+rebuildWalls();
+const charM={};
+for(const w of ['player','bot']) for(let s=0;s<3;s++){
+  const m=new MB();
+  for(const [hn,ck,b] of POSE[s]) m.box(b[0],b[1],b[2],b[3],b[4],b[5],WHO_COL[w][ck]);
+  charM[w+s]=up(m);
+}
+const shadowM=(()=>{const m=new MB();m.cyl(0,0,0,.55,.55,.02,14,[0,0,0,.3]);return up(m);})();
+const lineBuf=gl.createBuffer();
+function drawLine(a,b,c){
+  gl.uniformMatrix4fv(U_M,false,I16);
+  gl.bindBuffer(gl.ARRAY_BUFFER,lineBuf);
+  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([...a,0,1,0,...c,...b,0,1,0,...c]),gl.DYNAMIC_DRAW);
+  ptr();
+  gl.drawArrays(gl.LINES,0,2);
+}
+
+// ===== STATE =====
+let W=1,H=1;
+const P={who:'player',x:0,z:0,f:1,hp:HP0,stance:0};
+const B={who:'bot',x:0,z:-SEP,f:-1,hp:HP0,stance:0,tx:0,planT:0};
+let phase='cd', cdT=PREP, turnT=0, betweenT=0, bullets=BULLETS, playerShoots=true;
+let botNext=4, botAim=null, flashT=0, flashMsg='';
+let cross={x:0,y:0}, act=null;
+let fpsC=0, fpsT=0;
+
+function flash(t,s){flashMsg=t;flashT=s;}
+const lbl=(who,n,d)=>(who==='player'?'BOT':'KAMU')+' KENA '+n+' -'+d;
+
+function camFor(){
+  return playerShoots
+    ? {eye:[P.x,4,P.z+3.4], at:[0,.8,B.z]}
+    : {eye:[P.x*.5,6.5,9], at:[P.x*.3,.8,-14]};
+}
+function rayFromPixel(px,py){
+  const c=camFor();
+  const f=nrm(sub(c.at,c.eye)), r=nrm(cross(f,[0,1,0])), u=cross(r,f);
+  const nx=px/W*2-1, ny=1-py/H*2, th=Math.tan(FOVY/2), tx=th*W/H;
+  const d=[0,1,2].map(i=>f[i]+r[i]*nx*tx+u[i]*ny*th);
+  return {o:c.eye, d:nrm(d)};
+}
+function rayBox(o,d,x0,x1,y0,y1,z0,z1){
+  let tmin=-1e9, tmax=1e9;
+  const ax=[[o[0],d[0],x0,x1],[o[1],d[1],y0,y1],[o[2],d[2],z0,z1]];
+  for(const [oo,dd,lo,hi] of ax){
+    if(Math.abs(dd)<1e-9){ if(oo<lo||oo>hi) return -1; continue; }
+    let t1=(lo-oo)/dd, t2=(hi-oo)/dd;
+    if(t1>t2){const t=t1;t1=t2;t2=t;}
+    if(t1>tmin) tmin=t1;
+    if(t2<tmax) tmax=t2;
+    if(tmin>tmax) return -1;
+  }
+  return tmin>0.001 ? tmin : -1;
+}
+function shoot(o,d,who){
+  const sk=who==='player'?'p':'b';
+  let best=null, bt=1e9;
+  const T=(t,info)=>{ if(t>0&&t<bt){bt=t;best=info;} };
+  for(const b of bricks) if(b.alive&&b.o!==sk) T(rayBox(o,d,b.x0,b.x1,b.y0,b.y1,b.z0,b.z1),{k:'brick',ref:b});
+  for(const c of crates) if(c.o!==sk) T(rayBox(o,d,c.x0,c.x1,c.y0,c.y1,c.z0,c.z1),{k:'crate'});
+  for(const b of barrels) if(b.alive&&b.o!==sk) T(rayBox(o,d,b.x-.5,b.x+.5,TOP,TOP+1.1,b.z-.5,b.z+.5),{k:'barrel',ref:b});
+  const tg=who==='player'?B:P;
+  for(const [hn,,b] of POSE[tg.stance]){
+    if(hn==='gun') continue;
+    const z0=tg.f>0?tg.z+b[4]:tg.z-b[5], z1=tg.f>0?tg.z+b[5]:tg.z-b[4];
+    T(rayBox(o,d,tg.x+b[0],tg.x+b[1],TOP+b[2],TOP+b[3],z0,z1),{k:'part',part:hn,ref:tg});
+  }
+  return best;
+}
+function resolveShot(r,who){
+  if(!r) return null;
+  if(r.k==='brick'){ r.ref.alive=false; rebuildWalls(); return null; }
+  if(r.k==='crate') return null;
+  if(r.k==='barrel'){
+    const b=r.ref; b.alive=false;
+    if(b.kind==='green'){ b.fallen=true; return null; }
+    const t=who==='player'?B:P;
+    if(Math.hypot(t.x-b.x,t.z-b.z)<BARREL_R){ t.hp-=BARREL_DMG; return lbl(who,'LEDAKAN',BARREL_DMG); }
+    return null;
+  }
+  const dm=DMG[r.part];
+  r.ref.hp-=dm;
+  return lbl(who,LBL[r.part],dm);
+}
+function afterShot(msg){
+  if(msg) finish(msg);
+  else if(bullets<=0) finish('MELESET SEMUA');
+  else flash('MELESET',.6);
+}
+function finish(msg){
+  flash(msg,1.8);
+  if(P.hp<=0||B.hp<=0){
+    phase='over';
+    $('resT').textContent = B.hp<=0 ? 'MENANG' : 'KALAH';
+    $('res').style.display='flex';
+  } else {
+    phase='between'; betweenT=1.8;
+  }
+}
+function startTurn(){
+  phase='cd'; cdT=PREP; turnT=0; bullets=BULLETS; botAim=null; botNext=4;
+  if(playerShoots){ P.stance=0; cross.x=W/2; cross.y=H/2; B.planT=0; }
+  else { B.stance=0; B.tx=B.x; }
+}
+function restart(){
+  P.hp=HP0; B.hp=HP0; P.x=0; B.x=0; B.tx=0;
+  for(const b of bricks) b.alive=true;
+  rebuildWalls();
+  for(const b of barrels){ b.alive=true; b.fallen=false; }
+  playerShoots=true;
+  $('res').style.display='none';
+  startTurn();
+}
+$('again').onclick=restart;
+
+function aimPoint(){ return [P.x+botAim.ex, TOP+CEN_Y[P.stance]+botAim.ey, P.z]; }
+function botShoot(){
+  if(!botAim && bullets>0 && turnT>=botNext-1.2)
+    botAim={ex:(Math.random()*2-1)*1.2, ey:(Math.random()*2-1)*.9};
+  if(botAim && turnT>=botNext){
+    const o=[B.x,TOP+GUN_Y[B.stance],B.z];
+    const d=nrm(sub(aimPoint(),o));
+    const r=shoot(o,d,'bot');
+    botAim=null; bullets--;
+    botNext=turnT+2+Math.random()*3;
+    afterShot(resolveShot(r,'bot'));
+  }
+}
+function playerFire(){
+  if(phase!=='play'||!playerShoots||bullets<=0) return;
+  const r=rayFromPixel(cross.x,cross.y);
+  const res=shoot(r.o,r.d,'player');
+  bullets--;
+  afterShot(resolveShot(res,'player'));
+}
+
+function update(dt){
+  if(flashT>0) flashT-=dt;
+  if(phase!=='over' && playerShoots){
+    // Bot sembunyi dan bergerak pelan
+    B.planT-=dt;
+    if(B.planT<=0){
+      B.tx=(Math.random()*2-1)*8;
+      const r=Math.random(); B.stance=r<.4?0:r<.8?1:2;
+      B.planT=3+Math.random()*3;
+    }
+    const sp=2.2*dt, d=B.tx-B.x;
+    B.x+=clamp(d,-sp,sp);
+  }
+  // Dorong bidikan ke arah tepi layar selama jari ditahan di tepi
+  if(act&&playerShoots&&phase==='play'){
+    if(act.x<EDGE) cross.x-=EDGE_SPEED*dt;
+    if(act.x>W-EDGE) cross.x+=EDGE_SPEED*dt;
+    if(act.y<EDGE) cross.y-=EDGE_SPEED*dt;
+    if(act.y>H-EDGE) cross.y+=EDGE_SPEED*dt;
+    cross.x=clamp(cross.x,0,W); cross.y=clamp(cross.y,0,H);
+  }
+  if(phase==='cd'){
+    cdT-=dt;
+    if(cdT<=0){ phase='play'; turnT=0; }
+  } else if(phase==='play'){
+    turnT+=dt;
+    if(turnT>=TURN) finish('WAKTU HABIS');
+    else if(!playerShoots) botShoot();
+  } else if(phase==='between'){
+    betweenT-=dt;
+    if(betweenT<=0){ playerShoots=!playerShoots; startTurn(); }
+  }
+}
+
+// ===== GAMBAR =====
+function draw(){
+  gl.clearColor(.55,.88,1,1);
+  gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  const cam=camFor();
+  const VP=mul(persp(FOVY,W/H,.1,400),look(cam.eye,cam.at,[0,1,0]));
+  gl.uniformMatrix4fv(U_VP,false,VP);
+  drawM(staticM,I16);
+  if(wallM.n) drawM(wallM,I16);
+  for(const b of barrels){
+    if(b.alive) drawM(barrelM[b.kind], tr(b.x,TOP+.55,b.z));
+    else if(b.fallen) drawM(barrelM[b.kind], mul(tr(b.x,TOP+.5,b.z), rx(Math.PI/2)));
+  }
+  for(const ch of [P,B]) drawM(charM[ch.who+ch.stance], mul(tr(ch.x,TOP,ch.z), ry(ch.f<0?Math.PI:0)));
+  if(botAim && phase==='play' && !playerShoots)
+    drawLine([B.x,TOP+GUN_Y[B.stance],B.z], aimPoint(), [1,.25,.25,1]);
+  for(const ch of [P,B]) drawM(shadowM, tr(ch.x,TOP+.035,ch.z));
+}
+
+function ui(){
+  $('bP').style.width=clamp(P.hp/HP0*100,0,100)+'%';
+  $('bB').style.width=clamp(B.hp/HP0*100,0,100)+'%';
+  $('nP').textContent='KAMU '+Math.max(0,P.hp);
+  $('nB').textContent='BOT '+Math.max(0,B.hp);
+  $('role').textContent = phase==='over' ? '' : (playerShoots ? 'GILIRAN KAMU: TEMBAK' : 'GILIRAN KAMU: SEMBUNYI');
+  $('tm').textContent = phase==='play' ? Math.ceil(TURN-turnT) : '';
+  $('cd').textContent = phase==='cd' ? Math.ceil(cdT) : '';
+  $('bul').textContent = (playerShoots?'PELURU KAMU: ':'PELURU BOT: ') + '● '.repeat(bullets) + '○ '.repeat(BULLETS-bullets);
+  let m='';
+  if(flashT>0) m=flashMsg;
+  else if(phase==='play'&&!playerShoots){ if(turnT<2) m='SEMBUNYI!'; else if(botAim) m='MUSUH MENEMBAK'; }
+  else if(phase==='play'&&playerShoots&&turnT<2) m='BIDIK, LEPAS = TEMBAK';
+  $('msg').textContent=m;
+  if(playerShoots) $('sub').textContent = phase==='play' ? 'Geser: bidik · tahan di tepi layar: bidik terus · LEPAS JARI: tembak' : '';
+  else $('sub').textContent = 'Sikap sekarang: '+STN[P.stance]+' · geser kiri-kanan: pindah · atas/tengah/bawah: berdiri/jongkok/tiarap';
+  const sc = playerShoots && (phase==='cd'||phase==='play');
+  $('scope').style.display = sc?'block':'none';
+  $('cross').style.display = sc?'block':'none';
+  $('cross').style.transform = `translate(${cross.x}px,${cross.y}px)`;
+}
+
+// ===== INPUT =====
+cv.addEventListener('pointerdown',e=>{
+  if(act||phase==='over') return;
+  act={id:e.pointerId,lx:e.clientX,ly:e.clientY,x:e.clientX,y:e.clientY};
+  cv.setPointerCapture(e.pointerId);
+});
+cv.addEventListener('pointermove',e=>{
+  if(!act||e.pointerId!==act.id) return;
+  const dx=e.clientX-act.lx, dy=e.clientY-act.ly;
+  act.lx=act.x=e.clientX; act.ly=act.y=e.clientY;
+  if(phase!=='play') return;
+  if(playerShoots){
+    cross.x=clamp(cross.x+dx*AIM_SENS,0,W);
+    cross.y=clamp(cross.y+dy*AIM_SENS,0,H);
+  } else {
+    P.x=clamp(P.x+dx*MOVE_SENS,-8,8);
+    P.stance = act.y<H*.36 ? 0 : act.y<H*.68 ? 1 : 2;
+  }
+});
+cv.addEventListener('pointerup',e=>{
+  if(!act||e.pointerId!==act.id) return;
+  act=null;
+  playerFire();
+});
+cv.addEventListener('pointercancel',e=>{
+  if(act&&e.pointerId===act.id) act=null;
+});
+
+// ===== UKURAN LAYAR & LOOP =====
+function resize(){
+  W=innerWidth; H=innerHeight;
+  cv.width=Math.round(W*RES); cv.height=Math.round(H*RES);
+  gl.viewport(0,0,cv.width,cv.height);
+}
+addEventListener('resize',resize);
+resize();
+
+let last=performance.now();
+function frame(t){
+  const dt=Math.min(.05,(t-last)/1000); last=t;
+  fpsC++; fpsT+=dt;
+  if(fpsT>=1){ $('fps').textContent='FPS '+fpsC; fpsC=0; fpsT=0; }
+  update(dt);
+  ui();
+  draw();
+  requestAnimationFrame(frame);
+}
+startTurn();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
